@@ -1,0 +1,94 @@
+Slip 21
+
+Q1
+
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(void)
+{
+    DIR *directory = opendir(".");
+    if (directory == NULL) {
+        perror("opendir");
+        return 1;
+    }
+
+    size_t count = 0;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(directory);
+        if (entry == NULL) break;
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        puts(entry->d_name);
+        ++count;
+    }
+
+    int failed = errno != 0;
+    if (failed) perror("readdir");
+    closedir(directory);
+
+    if (!failed) printf("Total entries: %zu\n", count);
+    return failed;
+}
+
+Q2
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+struct file_info {
+    const char *name;
+    off_t size;
+};
+
+static int by_size(const void *left, const void *right)
+{
+    const struct file_info *a = left;
+    const struct file_info *b = right;
+    if (a->size < b->size) return -1;
+    if (a->size > b->size) return 1;
+    return strcmp(a->name, b->name);
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s FILE [FILE ...]\n", argv[0]);
+        return 1;
+    }
+
+    struct file_info *files = calloc((size_t)(argc - 1), sizeof *files);
+    if (files == NULL) {
+        perror("calloc");
+        return 1;
+    }
+
+    size_t count = 0;
+    int failed = 0;
+    for (int i = 1; i < argc; ++i) {
+        struct stat info;
+        if (stat(argv[i], &info) == -1) {
+            perror(argv[i]);
+            failed = 1;
+            continue;
+        }
+        files[count].name = argv[i];
+        files[count].size = info.st_size;
+        ++count;
+    }
+
+    qsort(files, count, sizeof *files, by_size);
+    for (size_t i = 0; i < count; ++i)
+        printf("%s - %jd bytes\n", files[i].name, (intmax_t)files[i].size);
+
+    free(files);
+    return failed;
+}

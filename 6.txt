@@ -1,0 +1,130 @@
+Slip 6
+
+Q1
+
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <time.h>
+
+int main(int argc, char *argv[])
+{
+    char *end;
+    long month = argc == 2 ? strtol(argv[1], &end, 10) : 0;
+    if (argc != 2 || month < 1 || month > 12 || *end != '\0') {
+        fprintf(stderr, "Usage: %s MONTH (1 to 12)\n", argv[0]);
+        return 1;
+    }
+
+    DIR *directory = opendir(".");
+    if (directory == NULL) {
+        perror("opendir");
+        return 1;
+    }
+
+    size_t matches = 0;
+    size_t unknown = 0;
+    int failed = 0;
+    struct dirent *entry;
+    printf("Regular files created in month %ld:\n", month);
+    for (;;) {
+        errno = 0;
+        entry = readdir(directory);
+        if (entry == NULL) break;
+
+        struct statx info;
+        if (statx(AT_FDCWD, entry->d_name, AT_SYMLINK_NOFOLLOW,
+                  STATX_TYPE | STATX_BTIME, &info) == -1) {
+            perror(entry->d_name);
+            failed = 1;
+            continue;
+        }
+        if (!S_ISREG(info.stx_mode)) continue;
+        if (!(info.stx_mask & STATX_BTIME)) {
+            ++unknown;
+            continue;
+        }
+
+        time_t birth = (time_t)info.stx_btime.tv_sec;
+        struct tm local_time;
+        if (localtime_r(&birth, &local_time) == NULL) {
+            ++unknown;
+        } else if (local_time.tm_mon + 1 == month) {
+            puts(entry->d_name);
+            ++matches;
+        }
+    }
+
+    if (errno != 0) {
+        perror("readdir");
+        failed = 1;
+    }
+    closedir(directory);
+    if (matches == 0) puts("No matches with a reported creation time.");
+    if (unknown != 0) printf("Creation time unavailable for %zu file(s).\n", unknown);
+    return failed;
+}
+
+Q2
+
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(int argc, char *argv[])
+{
+    char *end;
+    errno = 0;
+    long count = argc == 2 ? strtol(argv[1], &end, 10) : 0;
+    if (argc != 2 || count < 1 || count > INT_MAX || errno == ERANGE || *end != '\0') {
+        fprintf(stderr, "Usage: %s POSITIVE_CHILD_COUNT\n", argv[0]);
+        return 1;
+    }
+
+    int started = 0;
+    while (started < count) {
+        pid_t child = fork();
+        if (child == -1) {
+            perror("fork");
+            break;
+        }
+        if (child == 0) {
+            volatile unsigned long total = 0;
+            for (unsigned long i = 0; i < 2000000; ++i) total += i;
+            for (int i = 0; i < 2000; ++i) (void)getppid();
+            _exit(0);
+        }
+        ++started;
+    }
+
+    for (int i = 0; i < started; ++i) {
+        pid_t result;
+        do {
+            result = wait(NULL);
+        } while (result == -1 && errno == EINTR);
+        if (result == -1) {
+            perror("wait");
+            return 1;
+        }
+    }
+
+    struct rusage usage;
+    if (getrusage(RUSAGE_CHILDREN, &usage) == -1) {
+        perror("getrusage");
+        return 1;
+    }
+    printf("Children reaped: %d\n", started);
+    printf("Total user CPU time:   %ld.%06ld seconds\n",
+           (long)usage.ru_utime.tv_sec, (long)usage.ru_utime.tv_usec);
+    printf("Total kernel CPU time: %ld.%06ld seconds\n",
+           (long)usage.ru_stime.tv_sec, (long)usage.ru_stime.tv_usec);
+    return started == count ? 0 : 1;
+}

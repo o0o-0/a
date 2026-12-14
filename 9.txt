@@ -1,0 +1,101 @@
+Slip 9
+
+Q1
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+static int write_message(int fd, const char *message)
+{
+    size_t length = strlen(message);
+    ssize_t sent;
+    do {
+        sent = write(fd, message, length);
+    } while (sent == -1 && errno == EINTR);
+
+    if (sent == -1) {
+        perror("write");
+        return 1;
+    }
+    if ((size_t)sent != length) {
+        fprintf(stderr, "Incomplete pipe write.\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int display_pipe(int fd)
+{
+    char buffer[128];
+    for (;;) {
+        ssize_t count = read(fd, buffer, sizeof buffer);
+        if (count == 0) return fflush(stdout) == EOF;
+        if (count == -1) {
+            if (errno == EINTR) continue;
+            perror("read");
+            return 1;
+        }
+        if (fwrite(buffer, 1, (size_t)count, stdout) != (size_t)count) {
+            perror("stdout");
+            return 1;
+        }
+    }
+}
+
+int main(void)
+{
+    int fd[2];
+    if (pipe(fd) == -1) {
+        perror("pipe");
+        return 1;
+    }
+
+    int write_failed = write_message(fd[1], "Hello from the parent process!\n");
+    close(fd[1]);
+
+    printf("Same process read: ");
+    int read_failed = display_pipe(fd[0]);
+    close(fd[0]);
+    return write_failed || read_failed;
+}
+
+Q2
+
+#include <stdio.h>
+#include <sys/stat.h>
+
+static const char *file_type(mode_t mode)
+{
+    if (S_ISREG(mode)) return "regular file";
+    if (S_ISDIR(mode)) return "directory";
+    if (S_ISCHR(mode)) return "character device";
+    if (S_ISBLK(mode)) return "block device";
+    if (S_ISFIFO(mode)) return "FIFO (named pipe)";
+    if (S_ISLNK(mode)) return "symbolic link";
+    if (S_ISSOCK(mode)) return "socket";
+    return "unknown";
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s FILE\n", argv[0]);
+        return 1;
+    }
+
+    struct stat info;
+    if (lstat(argv[1], &info) == -1) {
+        perror(argv[1]);
+        return 1;
+    }
+
+    if (!S_ISLNK(info.st_mode) && stat(argv[1], &info) == -1) {
+        perror(argv[1]);
+        return 1;
+    }
+
+    printf("%s: %s\n", argv[1], file_type(info.st_mode));
+    return 0;
+}

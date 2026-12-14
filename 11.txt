@@ -1,0 +1,86 @@
+Slip 11
+
+Q1
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <sys/resource.h>
+
+static void print_value(rlim_t value)
+{
+    if (value == RLIM_INFINITY) printf("unlimited");
+    else printf("%ju", (uintmax_t)value);
+}
+
+static void show_limits(const char *stage, const char *label, const struct rlimit *limit)
+{
+    printf("%s %s: soft=", stage, label);
+    print_value(limit->rlim_cur);
+    printf(", hard=");
+    print_value(limit->rlim_max);
+    putchar('\n');
+}
+
+static int set_soft_limit(int resource, const char *label, rlim_t requested)
+{
+    struct rlimit limit;
+    if (getrlimit(resource, &limit) == -1) {
+        perror("getrlimit");
+        return 1;
+    }
+    show_limits("Before", label, &limit);
+
+    limit.rlim_cur = requested;
+    if (limit.rlim_max != RLIM_INFINITY && limit.rlim_cur > limit.rlim_max)
+        limit.rlim_cur = limit.rlim_max;
+
+    if (setrlimit(resource, &limit) == -1) {
+        perror("setrlimit");
+        return 1;
+    }
+    if (getrlimit(resource, &limit) == -1) {
+        perror("getrlimit");
+        return 1;
+    }
+    show_limits("After ", label, &limit);
+    return 0;
+}
+
+int main(void)
+{
+    int files = set_soft_limit(RLIMIT_NOFILE, "open-file descriptors", 256);
+    int memory = set_soft_limit(RLIMIT_AS, "address space (bytes)", 256UL * 1024 * 1024);
+    return files || memory;
+}
+
+Q2
+
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void)
+{
+    int file = open("output.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (file == -1) {
+        perror("output.txt");
+        return 1;
+    }
+
+    if (file != STDOUT_FILENO) {
+        close(STDOUT_FILENO);
+        if (dup(file) == -1) {
+            perror("dup");
+            close(file);
+            return 1;
+        }
+        close(file);
+    }
+
+    if (puts("This output goes to output.txt via open() and dup().") == EOF ||
+        fflush(stdout) == EOF) {
+        perror("stdout");
+        return 1;
+    }
+    return 0;
+}

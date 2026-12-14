@@ -1,0 +1,139 @@
+Slip 3
+
+Q1
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <sys/stat.h>
+
+static const char *file_type(mode_t mode)
+{
+    if (S_ISREG(mode)) return "regular file";
+    if (S_ISDIR(mode)) return "directory";
+    if (S_ISCHR(mode)) return "character device";
+    if (S_ISBLK(mode)) return "block device";
+    if (S_ISFIFO(mode)) return "FIFO (named pipe)";
+    if (S_ISLNK(mode)) return "symbolic link";
+    if (S_ISSOCK(mode)) return "socket";
+    return "unknown";
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s FILE\n", argv[0]);
+        return 1;
+    }
+
+    struct stat info;
+    if (lstat(argv[1], &info) == -1) {
+        perror(argv[1]);
+        return 1;
+    }
+
+    printf("%s: inode=%ju, type=%s\n",
+           argv[1], (uintmax_t)info.st_ino, file_type(info.st_mode));
+    return 0;
+}
+
+Q2
+
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t expired;
+
+static void on_signal(int signal_number)
+{
+    if (signal_number == SIGALRM) expired = 1;
+
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s COMMAND [ARG ...]\n", argv[0]);
+        return 1;
+    }
+
+    sigset_t events, old_mask;
+    sigemptyset(&events);
+    sigaddset(&events, SIGALRM);
+    sigaddset(&events, SIGCHLD);
+    if (sigprocmask(SIG_BLOCK, &events, &old_mask) == -1) {
+        perror("sigprocmask");
+        return 1;
+    }
+
+    struct sigaction action = {0};
+    action.sa_handler = on_signal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_NOCLDSTOP;
+    if (sigaction(SIGCHLD, &action, NULL) == -1 ||
+        sigaction(SIGALRM, &action, NULL) == -1) {
+        perror("sigaction");
+        return 1;
+    }
+
+    pid_t child = fork();
+    if (child == -1) {
+        perror("fork");
+        return 1;
+    }
+    if (child == 0) {
+        if (sigprocmask(SIG_SETMASK, &old_mask, NULL) == -1) {
+            perror("sigprocmask");
+            _exit(126);
+        }
+        execvp(argv[1], &argv[1]);
+        perror(argv[1]);
+        _exit(127);
+    }
+
+    sigset_t wait_mask = old_mask;
+    sigdelset(&wait_mask, SIGALRM);
+    sigdelset(&wait_mask, SIGCHLD);
+
+    int status;
+    int sent_kill = 0;
+    pid_t result;
+    alarm(5);
+    for (;;) {
+        result = waitpid(child, &status, WNOHANG);
+        if (result == child) break;
+        if (result == -1) {
+            if (errno == EINTR) continue;
+            perror("waitpid");
+            alarm(0);
+            return 1;
+        }
+
+        if (expired && !sent_kill) {
+            if (kill(child, SIGKILL) == -1 && errno != ESRCH) {
+                perror("kill");
+                alarm(0);
+                return 1;
+            }
+            sent_kill = 1;
+        }
+
+        sigsuspend(&wait_mask);
+    }
+    alarm(0);
+
+    if (WIFEXITED(status)) {
+        int code = WEXITSTATUS(status);
+        printf("Child exited with status %d.\n", code);
+        return code;
+    }
+    if (WIFSIGNALED(status) && sent_kill && WTERMSIG(status) == SIGKILL) {
+        puts("Time limit exceeded. Child killed after 5 seconds.");
+        return 124;
+    }
+    if (WIFSIGNALED(status))
+        printf("Child terminated by signal %d.\n", WTERMSIG(status));
+    return 1;
+}

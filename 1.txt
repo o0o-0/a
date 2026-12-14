@@ -1,0 +1,95 @@
+Slip 1
+
+Q1
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <sys/stat.h>
+
+static const char *file_type(mode_t mode)
+{
+    if (S_ISREG(mode)) return "regular file";
+    if (S_ISDIR(mode)) return "directory";
+    if (S_ISCHR(mode)) return "character device";
+    if (S_ISBLK(mode)) return "block device";
+    if (S_ISFIFO(mode)) return "FIFO (named pipe)";
+    if (S_ISLNK(mode)) return "symbolic link";
+    if (S_ISSOCK(mode)) return "socket";
+    return "unknown";
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s FILE [FILE ...]\n", argv[0]);
+        return 1;
+    }
+
+    int failed = 0;
+    for (int i = 1; i < argc; ++i) {
+        struct stat info;
+        if (lstat(argv[i], &info) == -1) {
+            perror(argv[i]);
+            failed = 1;
+            continue;
+        }
+
+        printf("%s: inode=%ju, type=%s\n",
+               argv[i], (uintmax_t)info.st_ino, file_type(info.st_mode));
+    }
+
+    return failed;
+}
+
+Q2
+
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static void on_alarm(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "Alarm is fired!\n";
+    (void)write(STDOUT_FILENO, message, sizeof message - 1);
+}
+
+int main(void)
+{
+    if (signal(SIGALRM, on_alarm) == SIG_ERR) {
+        perror("signal");
+        return 1;
+    }
+
+    pid_t parent = getpid();
+    puts("Waiting for alarm...");
+    fflush(stdout);
+
+    pid_t child = fork();
+    if (child == -1) {
+        perror("fork");
+        return 1;
+    }
+    if (child == 0) {
+        sleep(2);
+        if (kill(parent, SIGALRM) == -1) {
+            perror("kill");
+            _exit(1);
+        }
+        _exit(0);
+    }
+
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, 0);
+    } while (result == -1 && errno == EINTR);
+    if (result == -1) {
+        perror("waitpid");
+        return 1;
+    }
+
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}

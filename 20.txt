@@ -1,0 +1,102 @@
+Slip 20
+
+Q1
+
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static pid_t wait_for(pid_t child, int *status, int options)
+{
+    pid_t result;
+    do {
+        result = waitpid(child, status, options);
+    } while (result == -1 && errno == EINTR);
+    return result;
+}
+
+int main(void)
+{
+    pid_t child = fork();
+    if (child == -1) {
+        perror("fork");
+        return 1;
+    }
+    if (child == 0) {
+        puts("Child: running. Sending myself SIGSTOP.");
+        fflush(stdout);
+        if (raise(SIGSTOP) != 0) {
+            perror("raise");
+            return 1;
+        }
+        puts("Child: resumed.");
+        return 0;
+    }
+
+    int status;
+    if (wait_for(child, &status, WUNTRACED) == -1) {
+        perror("waitpid");
+        return 1;
+    }
+    if (!WIFSTOPPED(status)) {
+        fprintf(stderr, "Child terminated before stopping.\n");
+        return 1;
+    }
+
+    puts("Parent: child is stopped. Sending SIGCONT in 2 seconds.");
+    fflush(stdout);
+    sleep(2);
+    if (kill(child, SIGCONT) == -1) {
+        perror("kill");
+        return 1;
+    }
+    if (wait_for(child, &status, 0) == -1) {
+        perror("waitpid");
+        return 1;
+    }
+
+    if (!WIFEXITED(status)) return 1;
+    printf("Parent: child exited with status %d.\n", WEXITSTATUS(status));
+    return WEXITSTATUS(status);
+}
+
+Q2
+
+#include <stdio.h>
+#include <sys/stat.h>
+
+static const char *file_type(mode_t mode)
+{
+    if (S_ISREG(mode)) return "regular file";
+    if (S_ISDIR(mode)) return "directory";
+    if (S_ISCHR(mode)) return "character device";
+    if (S_ISBLK(mode)) return "block device";
+    if (S_ISFIFO(mode)) return "FIFO (named pipe)";
+    if (S_ISLNK(mode)) return "symbolic link";
+    if (S_ISSOCK(mode)) return "socket";
+    return "unknown";
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s FILE\n", argv[0]);
+        return 1;
+    }
+
+    struct stat info;
+    if (lstat(argv[1], &info) == -1) {
+        perror(argv[1]);
+        return 1;
+    }
+
+    if (!S_ISLNK(info.st_mode) && stat(argv[1], &info) == -1) {
+        perror(argv[1]);
+        return 1;
+    }
+
+    printf("%s: %s\n", argv[1], file_type(info.st_mode));
+    return 0;
+}

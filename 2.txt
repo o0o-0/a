@@ -1,0 +1,96 @@
+Slip 2
+
+Q1
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <time.h>
+
+static void show_time(const char *label, time_t value)
+{
+    struct tm local_time;
+    char text[64];
+    if (localtime_r(&value, &local_time) != NULL &&
+        strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S %z", &local_time) != 0) {
+        printf("%s: %s\n", label, text);
+    } else {
+        printf("%s: unavailable\n", label);
+    }
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s FILE\n", argv[0]);
+        return 1;
+    }
+
+    struct stat info;
+    if (stat(argv[1], &info) == -1) {
+        perror(argv[1]);
+        return 1;
+    }
+
+    const mode_t bits[] = {
+        S_IRUSR, S_IWUSR, S_IXUSR, S_IRGRP, S_IWGRP, S_IXGRP,
+        S_IROTH, S_IWOTH, S_IXOTH
+    };
+    char permissions[] = "rwxrwxrwx";
+    for (size_t i = 0; i < sizeof bits / sizeof bits[0]; ++i) {
+        if (!(info.st_mode & bits[i])) permissions[i] = '-';
+    }
+    if (info.st_mode & S_ISUID)
+        permissions[2] = (info.st_mode & S_IXUSR) ? 's' : 'S';
+    if (info.st_mode & S_ISGID)
+        permissions[5] = (info.st_mode & S_IXGRP) ? 's' : 'S';
+    if (info.st_mode & S_ISVTX)
+        permissions[8] = (info.st_mode & S_IXOTH) ? 't' : 'T';
+
+    printf("File: %s\n", argv[1]);
+    printf("Inode: %ju\n", (uintmax_t)info.st_ino);
+    printf("Hard links: %ju\n", (uintmax_t)info.st_nlink);
+    printf("Permissions: %s (%04o)\n", permissions, (unsigned)(info.st_mode & 07777));
+    printf("Size: %jd bytes\n", (intmax_t)info.st_size);
+    printf("Owner UID: %ju\n", (uintmax_t)info.st_uid);
+    printf("Group GID: %ju\n", (uintmax_t)info.st_gid);
+    show_time("Last access", info.st_atime);
+    show_time("Last modification", info.st_mtime);
+    show_time("Last status change", info.st_ctime);
+    return 0;
+}
+
+Q2
+
+#include <signal.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t seen_interrupt;
+
+static void on_interrupt(int signal_number)
+{
+    (void)signal_number;
+    if (!seen_interrupt) {
+        seen_interrupt = 1;
+        const char first[] = "\nCaught SIGINT. Press Ctrl+C again to exit.\n";
+        (void)write(STDOUT_FILENO, first, sizeof first - 1);
+        return;
+    }
+
+    const char second[] = "\nSecond SIGINT received. Exiting.\n";
+    (void)write(STDOUT_FILENO, second, sizeof second - 1);
+    _exit(0);
+}
+
+int main(void)
+{
+    if (signal(SIGINT, on_interrupt) == SIG_ERR) {
+        perror("signal");
+        return 1;
+    }
+
+    puts("Press Ctrl+C.");
+    fflush(stdout);
+    for (;;) pause();
+}

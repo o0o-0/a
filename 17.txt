@@ -1,0 +1,117 @@
+Slip 17
+
+Q1
+
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(void)
+{
+    DIR *directory = opendir(".");
+    if (directory == NULL) {
+        perror("opendir");
+        return 1;
+    }
+
+    size_t count = 0;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(directory);
+        if (entry == NULL) break;
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        puts(entry->d_name);
+        ++count;
+    }
+
+    int failed = errno != 0;
+    if (failed) perror("readdir");
+    closedir(directory);
+
+    if (!failed) printf("Total entries: %zu\n", count);
+    return failed;
+}
+
+Q2
+
+#include <signal.h>
+#include <errno.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int wait_for_child(pid_t child)
+{
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, 0);
+    } while (result == -1 && errno == EINTR);
+    if (result == -1) {
+        perror("waitpid");
+        return 1;
+    }
+    return !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+}
+
+int main(void)
+{
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGINT);
+    sigaddset(&blocked, SIGQUIT);
+    if (sigprocmask(SIG_BLOCK, &blocked, NULL) == -1) {
+        perror("sigprocmask");
+        return 1;
+    }
+
+    int fd[2];
+    if (pipe(fd) == -1) {
+        perror("pipe");
+        return 1;
+    }
+
+    pid_t producer = fork();
+    if (producer == -1) {
+        perror("fork ls");
+        close(fd[0]);
+        close(fd[1]);
+        return 1;
+    }
+    if (producer == 0) {
+        close(fd[0]);
+        if (dup2(fd[1], STDOUT_FILENO) == -1) {
+            perror("dup2 for ls");
+            _exit(1);
+        }
+        if (fd[1] != STDOUT_FILENO) close(fd[1]);
+        execlp("ls", "ls", "-l", (char *)NULL);
+        perror("ls");
+        _exit(127);
+    }
+
+    pid_t consumer = fork();
+    if (consumer == -1) perror("fork wc");
+    if (consumer == 0) {
+        close(fd[1]);
+        if (dup2(fd[0], STDIN_FILENO) == -1) {
+            perror("dup2 for wc");
+            _exit(1);
+        }
+        if (fd[0] != STDIN_FILENO) close(fd[0]);
+        execlp("wc", "wc", "-l", (char *)NULL);
+        perror("wc");
+        _exit(127);
+    }
+
+    close(fd[0]);
+    close(fd[1]);
+
+    int ls_failed = wait_for_child(producer);
+    int wc_failed = consumer == -1 || wait_for_child(consumer);
+    return ls_failed || wc_failed;
+}

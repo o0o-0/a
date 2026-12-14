@@ -1,0 +1,103 @@
+Slip 13
+
+Q1
+
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static pid_t wait_for(pid_t child, int *status, int options)
+{
+    pid_t result;
+    do {
+        result = waitpid(child, status, options);
+    } while (result == -1 && errno == EINTR);
+    return result;
+}
+
+int main(void)
+{
+    pid_t child = fork();
+    if (child == -1) {
+        perror("fork");
+        return 1;
+    }
+    if (child == 0) {
+        puts("Child: running. Sending myself SIGSTOP.");
+        fflush(stdout);
+        if (raise(SIGSTOP) != 0) {
+            perror("raise");
+            return 1;
+        }
+        puts("Child: resumed.");
+        return 0;
+    }
+
+    int status;
+    if (wait_for(child, &status, WUNTRACED) == -1) {
+        perror("waitpid");
+        return 1;
+    }
+    if (!WIFSTOPPED(status)) {
+        fprintf(stderr, "Child terminated before stopping.\n");
+        return 1;
+    }
+
+    puts("Parent: child is stopped. Sending SIGCONT in 2 seconds.");
+    fflush(stdout);
+    sleep(2);
+    if (kill(child, SIGCONT) == -1) {
+        perror("kill");
+        return 1;
+    }
+    if (wait_for(child, &status, 0) == -1) {
+        perror("waitpid");
+        return 1;
+    }
+
+    if (!WIFEXITED(status)) return 1;
+    printf("Parent: child exited with status %d.\n", WEXITSTATUS(status));
+    return WEXITSTATUS(status);
+}
+
+Q2
+
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s PREFIX\n", argv[0]);
+        return 1;
+    }
+
+    DIR *directory = opendir(".");
+    if (directory == NULL) {
+        perror("opendir");
+        return 1;
+    }
+
+    size_t length = strlen(argv[1]);
+    struct dirent *entry;
+    printf("Names starting with '%s':\n", argv[1]);
+    for (;;) {
+        errno = 0;
+        entry = readdir(directory);
+        if (entry == NULL) break;
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        if (strncmp(entry->d_name, argv[1], length) == 0)
+            puts(entry->d_name);
+    }
+
+    int failed = errno != 0;
+    if (failed) perror("readdir");
+    closedir(directory);
+    return failed;
+}

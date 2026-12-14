@@ -1,0 +1,121 @@
+Slip 14
+
+Q1
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <sys/stat.h>
+
+int main(void)
+{
+    char input[128];
+    printf("Enter size in bytes: ");
+    fflush(stdout);
+    if (fgets(input, sizeof input, stdin) == NULL) return 1;
+
+    char *end;
+    errno = 0;
+    intmax_t size = strtoimax(input, &end, 10);
+    if (end == input || errno == ERANGE || size < 0) {
+        fprintf(stderr, "Enter a nonnegative whole number.\n");
+        return 1;
+    }
+    while (isspace((unsigned char)*end)) ++end;
+    if (*end != '\0') {
+        fprintf(stderr, "Enter a nonnegative whole number.\n");
+        return 1;
+    }
+
+    DIR *directory = opendir(".");
+    if (directory == NULL) {
+        perror("opendir");
+        return 1;
+    }
+
+    printf("Regular files larger than %jd bytes:\n", size);
+    struct dirent *entry;
+    int failed = 0;
+    for (;;) {
+        errno = 0;
+        entry = readdir(directory);
+        if (entry == NULL) break;
+
+        struct stat info;
+        if (lstat(entry->d_name, &info) == -1) {
+            perror(entry->d_name);
+            failed = 1;
+        } else if (S_ISREG(info.st_mode) && info.st_size > size) {
+            printf("%s (%jd bytes)\n", entry->d_name, (intmax_t)info.st_size);
+        }
+    }
+
+    if (errno != 0) {
+        perror("readdir");
+        failed = 1;
+    }
+    closedir(directory);
+    return failed;
+}
+
+Q2
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <time.h>
+
+static void show_time(const char *label, time_t value)
+{
+    struct tm local_time;
+    char text[64];
+    if (localtime_r(&value, &local_time) != NULL &&
+        strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S %z", &local_time) != 0) {
+        printf("%s: %s\n", label, text);
+    } else {
+        printf("%s: unavailable\n", label);
+    }
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s FILE\n", argv[0]);
+        return 1;
+    }
+
+    struct stat info;
+    if (stat(argv[1], &info) == -1) {
+        perror(argv[1]);
+        return 1;
+    }
+
+    const mode_t bits[] = {
+        S_IRUSR, S_IWUSR, S_IXUSR, S_IRGRP, S_IWGRP, S_IXGRP,
+        S_IROTH, S_IWOTH, S_IXOTH
+    };
+    char permissions[] = "rwxrwxrwx";
+    for (size_t i = 0; i < sizeof bits / sizeof bits[0]; ++i) {
+        if (!(info.st_mode & bits[i])) permissions[i] = '-';
+    }
+    if (info.st_mode & S_ISUID)
+        permissions[2] = (info.st_mode & S_IXUSR) ? 's' : 'S';
+    if (info.st_mode & S_ISGID)
+        permissions[5] = (info.st_mode & S_IXGRP) ? 's' : 'S';
+    if (info.st_mode & S_ISVTX)
+        permissions[8] = (info.st_mode & S_IXOTH) ? 't' : 'T';
+
+    printf("File: %s\n", argv[1]);
+    printf("Inode: %ju\n", (uintmax_t)info.st_ino);
+    printf("Hard links: %ju\n", (uintmax_t)info.st_nlink);
+    printf("Permissions: %s (%04o)\n", permissions, (unsigned)(info.st_mode & 07777));
+    printf("Size: %jd bytes\n", (intmax_t)info.st_size);
+    printf("Owner UID: %ju\n", (uintmax_t)info.st_uid);
+    printf("Group GID: %ju\n", (uintmax_t)info.st_gid);
+    show_time("Last access", info.st_atime);
+    show_time("Last modification", info.st_mtime);
+    show_time("Last status change", info.st_ctime);
+    return 0;
+}

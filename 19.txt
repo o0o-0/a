@@ -1,0 +1,112 @@
+Slip 19
+
+Q1
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <sys/stat.h>
+
+static const char *file_type(mode_t mode)
+{
+    if (S_ISREG(mode)) return "regular file";
+    if (S_ISDIR(mode)) return "directory";
+    if (S_ISCHR(mode)) return "character device";
+    if (S_ISBLK(mode)) return "block device";
+    if (S_ISFIFO(mode)) return "FIFO (named pipe)";
+    if (S_ISLNK(mode)) return "symbolic link";
+    if (S_ISSOCK(mode)) return "socket";
+    return "unknown";
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s FILE [FILE ...]\n", argv[0]);
+        return 1;
+    }
+
+    int failed = 0;
+    for (int i = 1; i < argc; ++i) {
+        struct stat info;
+        if (lstat(argv[i], &info) == -1) {
+            perror(argv[i]);
+            failed = 1;
+            continue;
+        }
+
+        printf("%s: inode=%ju, type=%s\n",
+               argv[i], (uintmax_t)info.st_ino, file_type(info.st_mode));
+    }
+
+    return failed;
+}
+
+Q2
+
+#include <errno.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int wait_for_child(pid_t child)
+{
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, 0);
+    } while (result == -1 && errno == EINTR);
+    if (result == -1) {
+        perror("waitpid");
+        return 1;
+    }
+    return !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+}
+
+int main(void)
+{
+    int fd[2];
+    if (pipe(fd) == -1) {
+        perror("pipe");
+        return 1;
+    }
+
+    pid_t producer = fork();
+    if (producer == -1) {
+        perror("fork ls");
+        close(fd[0]);
+        close(fd[1]);
+        return 1;
+    }
+    if (producer == 0) {
+        close(fd[0]);
+        if (dup2(fd[1], STDOUT_FILENO) == -1) {
+            perror("dup2 for ls");
+            _exit(1);
+        }
+        if (fd[1] != STDOUT_FILENO) close(fd[1]);
+        execlp("ls", "ls", "-l", (char *)NULL);
+        perror("ls");
+        _exit(127);
+    }
+
+    pid_t consumer = fork();
+    if (consumer == -1) perror("fork wc");
+    if (consumer == 0) {
+        close(fd[1]);
+        if (dup2(fd[0], STDIN_FILENO) == -1) {
+            perror("dup2 for wc");
+            _exit(1);
+        }
+        if (fd[0] != STDIN_FILENO) close(fd[0]);
+        execlp("wc", "wc", "-l", (char *)NULL);
+        perror("wc");
+        _exit(127);
+    }
+
+    close(fd[0]);
+    close(fd[1]);
+
+    int ls_failed = wait_for_child(producer);
+    int wc_failed = consumer == -1 || wait_for_child(consumer);
+    return ls_failed || wc_failed;
+}

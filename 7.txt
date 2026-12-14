@@ -1,0 +1,90 @@
+Slip 7
+
+Q1
+
+#include <stdio.h>
+
+int main(void)
+{
+    if (freopen("output.txt", "w", stdout) == NULL) {
+        perror("output.txt");
+        return 1;
+    }
+
+    if (puts("This output was redirected to output.txt.") == EOF ||
+        fflush(stdout) == EOF) {
+        perror("stdout");
+        return 1;
+    }
+    return 0;
+}
+
+Q2
+
+#include <errno.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int wait_for_child(pid_t child)
+{
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, 0);
+    } while (result == -1 && errno == EINTR);
+    if (result == -1) {
+        perror("waitpid");
+        return 1;
+    }
+    return !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+}
+
+int main(void)
+{
+    int fd[2];
+    if (pipe(fd) == -1) {
+        perror("pipe");
+        return 1;
+    }
+
+    pid_t producer = fork();
+    if (producer == -1) {
+        perror("fork ls");
+        close(fd[0]);
+        close(fd[1]);
+        return 1;
+    }
+    if (producer == 0) {
+        close(fd[0]);
+        if (dup2(fd[1], STDOUT_FILENO) == -1) {
+            perror("dup2 for ls");
+            _exit(1);
+        }
+        if (fd[1] != STDOUT_FILENO) close(fd[1]);
+        execlp("ls", "ls", "-l", (char *)NULL);
+        perror("ls");
+        _exit(127);
+    }
+
+    pid_t consumer = fork();
+    if (consumer == -1) perror("fork wc");
+    if (consumer == 0) {
+        close(fd[1]);
+        if (dup2(fd[0], STDIN_FILENO) == -1) {
+            perror("dup2 for wc");
+            _exit(1);
+        }
+        if (fd[0] != STDIN_FILENO) close(fd[0]);
+        execlp("wc", "wc", "-l", (char *)NULL);
+        perror("wc");
+        _exit(127);
+    }
+
+    close(fd[0]);
+    close(fd[1]);
+
+    int ls_failed = wait_for_child(producer);
+    int wc_failed = consumer == -1 || wait_for_child(consumer);
+    return ls_failed || wc_failed;
+}
